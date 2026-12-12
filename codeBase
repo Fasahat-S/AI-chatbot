@@ -1,0 +1,120 @@
+import streamlit as st
+from PyPDF2 import PdfReader
+
+
+# Text splitter to chunk long documents
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+
+
+# Embeddings from HuggingFace (community module)
+from langchain_huggingface import HuggingFaceEmbeddings
+
+
+# FAISS vector store for similarity search (community module)
+from langchain_community.vectorstores import FAISS
+
+
+# Question-Answering chain
+from langchain.chains.question_answering import load_qa_chain
+
+
+# Formatting the prompt
+from langchain.prompts import PromptTemplate
+
+
+# GPT4ALL LLM (community module- since langchain alone deprecated the importing of llms)
+from langchain_community.llms import GPT4All
+
+
+
+
+# Loading the LLm model Phi-3 beforehand to prevent reloading.----------
+@st.cache_resource
+def load_model():
+   return GPT4All(
+       model=r"C:\Users\LENOVO\Downloads\llama-2-7b-chat-hf-q4_k_m.gguf",
+       max_tokens=80,
+       verbose=True,
+       allow_download=False
+   )
+
+
+# Initialize the LLM from GPT4ALL
+llm = load_model()
+#Promt for the LLM
+prompt = PromptTemplate(
+   input_variables=["context", "question"],
+   template="""
+Answer the question directly, concisely, precisely, and accurately.
+Do not provide justifications, reasoning steps, or alternative answers.
+Do not provide other possible queries.
+Do NOT add any information not in the context.
+Do NOT include explanations, reasoning, or additional commentary.
+Provide your answer in the simplest form possible.
+Context: {context}
+Question: {question}
+"""
+)
+
+
+@st.cache_resource
+def pdf_store(uploaded_file):
+   # Read the uploaded PDF
+   pdf_reader = PdfReader(uploaded_file)
+   pdf_text = ""
+   for page in pdf_reader.pages:
+       pdf_text += page.extract_text()
+
+
+   # ---------------- Split Text into Chunks ----------------
+   text_splitter = RecursiveCharacterTextSplitter(
+       separators="\n",
+       chunk_size=275,
+       chunk_overlap=15,
+       length_function=len
+   )
+   chunks = text_splitter.split_text(pdf_text)
+
+
+   # ---------------- Generate Embeddings ----------------
+   embedding_model = HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
+   # You don't need to call embed_documents separately if using FAISS.from_texts
+   vector_store = FAISS.from_texts(chunks, embedding_model)
+
+
+   return vector_store
+
+
+
+
+# ---------------- Streamlit App Header ----------------
+st.header("ChatBot - Fasahat")
+
+
+# ---------------- Sidebar: File Upload ----------------
+with st.sidebar:
+   st.write("Upload your PDF documents:")
+   file = st.file_uploader("Choose a PDF file...", type="pdf")
+
+
+# ---------------- Process Uploaded PDF ----------------
+if file is not None:
+
+
+   vector_store = pdf_store(file) # cached
+# ---------------- User Query ----------------
+   user_input = st.text_input("Ask me something about your document:")
+
+
+   if user_input:
+       # Perform similarity search
+       relevant_docs = vector_store.similarity_search(user_input, k=2)
+
+
+       # ---------------- Generate Answer ----------------
+       answer_module = load_qa_chain(llm, chain_type="stuff", prompt=prompt)
+       response = answer_module.run(input_documents=relevant_docs, question=user_input)
+
+
+       # Display the response
+       st.write(response)
